@@ -1,7 +1,12 @@
 exports.up = async function up(knex) {
-  await knex.schema.alterTable('devices', (table) => {
-    table.renameColumn('device_id', 'family_id');
-  });
+  if (knex.client.config.client === 'mysql2') {
+    // Native MySQL 8 rename avoids Knex rebuilding unrelated incoming FKs.
+    await knex.raw('ALTER TABLE ?? RENAME COLUMN ?? TO ??', ['devices', 'device_id', 'family_id']);
+  } else {
+    await knex.schema.alterTable('devices', (table) => {
+      table.renameColumn('device_id', 'family_id');
+    });
+  }
 
   await knex.schema.createTable('device_groups', (table) => {
     table.increments('id').primary();
@@ -83,7 +88,11 @@ exports.down = async function down(knex) {
 
   await knex.schema.dropTableIfExists('device_groups');
 
-  await knex.schema.alterTable('devices', (table) => {
-    table.renameColumn('family_id', 'device_id');
-  });
+  if (knex.client.config.client === 'mysql2') {
+    await knex.raw('ALTER TABLE ?? RENAME COLUMN ?? TO ??', ['devices', 'family_id', 'device_id']);
+  } else {
+    await knex.schema.alterTable('devices', (table) => {
+      table.renameColumn('family_id', 'device_id');
+    });
+  }
 };

@@ -14,7 +14,6 @@ RUN chmod +x docker-entrypoint.sh \
   && mkdir -p /data /app/storage/firmwares
 
 ENV NODE_ENV=production \
-  DATABASE_PATH=/data/dev.sqlite3 \
   FIRMWARE_STORAGE_PATH=/data/firmwares \
   TZ=America/Sao_Paulo
 

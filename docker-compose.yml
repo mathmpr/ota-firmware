@@ -7,7 +7,12 @@ services:
       NODE_ENV: production
       PORT: 3000
       SESSION_SECRET: "${SESSION_SECRET:-change-me}"
-      DATABASE_PATH: /data/dev.sqlite3
+      DB_CLIENT: mysql2
+      DB_HOST: ${DB_HOST:?Configure o host MySQL externo}
+      DB_PORT: ${DB_PORT:-3306}
+      DB_DATABASE: ${DB_DATABASE:-ota_firmware}
+      DB_USERNAME: ${DB_USERNAME:?Configure o usuario MySQL}
+      DB_PASSWORD: ${DB_PASSWORD:?Configure a senha MySQL}
       FIRMWARE_STORAGE_PATH: /data/firmwares
       DEFAULT_ADMIN_EMAIL: "${DEFAULT_ADMIN_EMAIL:-admin@ota.local}"
       DEFAULT_ADMIN_PASSWORD: "${DEFAULT_ADMIN_PASSWORD:-admin123456}"
