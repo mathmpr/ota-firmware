@@ -1,6 +1,6 @@
 const Device = require('../models/Device');
 const { registerManifestRequest, normalizeMac } = require('../services/deviceService');
-const { activeFirmwareForGroup } = require('../services/firmwareService');
+const { activeFirmwareForDevice } = require('../services/firmwareService');
 
 function baseUrl(req) {
   const forwardedProto = req.get('x-forwarded-proto');
@@ -37,7 +37,7 @@ module.exports = {
       return;
     }
 
-    const firmware = await activeFirmwareForGroup(registered.device.device_group_id);
+    const firmware = await activeFirmwareForDevice(registered.device);
     if (!firmware) {
       res.status(404).json({
         error: 'No firmware available for this device group yet.',
@@ -76,7 +76,7 @@ module.exports = {
       return;
     }
 
-    const firmware = await activeFirmwareForGroup(device.device_group_id);
+    const firmware = await activeFirmwareForDevice(device);
     if (!firmware) {
       res.status(404).json({ error: 'No firmware available for this device group yet.' });
       return;

@@ -10,7 +10,7 @@
   <div class="page-head">
     <div>
       <h1 class="page-title">Grupos de dispositivos</h1>
-      <p class="page-subtitle">Cada grupo combina uma Family ID e uma placa. O firmware ativo atende todos os MACs vinculados.</p>
+      <p class="page-subtitle">Cada grupo combina uma Family ID e uma placa. Versoes exclusivas por MAC tem prioridade sobre o firmware geral.</p>
     </div>
     <span class="badge rounded-pill text-bg-primary"><%= groups.length %> grupos</span>
   </div>
@@ -45,13 +45,14 @@
           <th>Family ID</th>
           <th>Board</th>
           <th>Devices</th>
-          <th>Firmware ativo</th>
+          <th>Firmware geral / exclusivos</th>
           <th></th>
         </tr>
         </thead>
         <tbody>
         <% groups.forEach((group) => {
-          const active = [...group.firmwares].filter(f => f.active).sort((a, b) => new Date(b.created_at) - new Date(a.created_at))[0];
+          const active = [...group.firmwares].filter(f => f.active && !f.target_device_id).sort((a, b) => new Date(b.created_at) - new Date(a.created_at) || b.id - a.id)[0];
+          const exclusiveCount = group.firmwares.filter(f => f.active && f.target_device_id && group.devices.some(device => device.id === f.target_device_id)).length;
         %>
           <tr>
             <td><code><%= group.family_id %></code></td>
@@ -61,8 +62,9 @@
               <% if (active) { %>
                 <span class="badge text-bg-success">v<%= active.version %></span>
               <% } else { %>
-                <span class="badge text-bg-warning">sem firmware</span>
+                <span class="badge text-bg-warning">sem firmware geral</span>
               <% } %>
+              <% if (exclusiveCount) { %><span class="badge text-bg-info"><%= exclusiveCount %> exclusivo(s)</span><% } %>
             </td>
             <td class="text-end">
               <a class="btn btn-sm btn-primary" href="/admin/groups/<%= group.id %>">Gerenciar</a>

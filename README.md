@@ -6,10 +6,43 @@ Servidor web para distribuir firmwares por grupos de dispositivos, identificados
 
 1. O device chama `GET /api/firmware/:board/manifest.json?familyId=<id>&mac=<mac>&CURRENT_OTA_VERSION=<versao>`.
 2. O servidor cadastra ou atualiza o MAC com a Family ID, a placa e, quando enviada, a versao OTA atual anunciadas.
-3. Pela dashboard, associe o device a um grupo e publique um `.bin` e uma versao para esse grupo.
+3. Pela dashboard, associe o device a um grupo e publique um `.bin` e uma versao para o grupo ou exclusivamente para um MAC desse grupo.
 4. Enquanto o device nao estiver em um grupo com firmware, o manifesto responde `404`.
 5. No proximo request, o device recebe `version` e `binaryUrl`.
 6. O MiniCore compara com a versao local e baixa o binario se a versao for diferente.
+
+## Publicacao seletiva por MAC
+
+No formulario do grupo, escolha **Destino da publicacao**. A opcao geral atende
+os MACs sem firmware exclusivo. A opcao **Somente MAC** publica apenas para a
+unidade escolhida e preserva o firmware geral e as outras unidades do grupo.
+O manifesto e o download do binario aplicam a mesma prioridade: exclusivo ativo
+do device naquele grupo, seguido do firmware geral ativo.
+
+O upload autenticado usa `POST /admin/groups/:id/firmware`, multipart com
+`firmware`, `version` e `targetDeviceId` (ID interno do device no servidor OTA).
+Omitir `targetDeviceId` ou envia-lo vazio preserva a publicacao geral legada.
+IDs malformados, inexistentes ou pertencentes a outro grupo sao rejeitados.
+O ID OTA nao e necessariamente o ID do dispositivo no aplicativo cliente.
+
+Uma nova publicacao geral nao substitui exclusividades. Ao excluir um firmware
+ativo, o ultimo firmware do mesmo escopo e reativado; se nao houver outra
+versao exclusiva, o MAC volta ao firmware geral. A exclusividade so vale no
+grupo da publicacao. Mover o device para outro grupo nao transporta seu firmware
+exclusivo; remove-lo exclui os registros exclusivos, sem transforma-los em
+firmwares gerais. Binaros cujo registro foi removido em cascata podem permanecer
+no volume ate a remocao do grupo.
+
+A migration `20261130000100_add_firmware_target_device.js` preserva os registros
+existentes como gerais (`target_device_id = NULL`). Seu rollback remove os
+registros exclusivos antes de retirar a coluna, para nunca distribui-los ao grupo.
+Conclua o rollout de todas as instancias com suporte a destino antes de publicar
+um exclusivo. A imagem anterior nao filtra `target_device_id`: para voltar a ela,
+remova antes os exclusivos com a imagem nova ou execute o rollback da migration
+com o codigo novo. Nunca mantenha exclusivos ativos ao servir pela imagem antiga.
+Para publicar com seguranca, confira os MACs e versoes no grupo, selecione a
+unidade, e depois confirme a versao anunciada pelo device e a permanencia dos
+demais na versao anterior. HTTP 200 e upload aceito nao comprovam instalacao.
 
 ## Setup local
 

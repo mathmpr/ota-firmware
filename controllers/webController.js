@@ -1,4 +1,5 @@
 const bcrypt = require('bcrypt');
+const fs = require('fs/promises');
 const moment = require('moment-timezone');
 const User = require('../models/User');
 const LoginBlock = require('../models/LoginBlock');
@@ -258,14 +259,16 @@ module.exports = {
     async (req, res) => {
       const group = await DeviceGroup.query().findById(req.params.id);
       if (!group) {
+        if (req.file) await fs.unlink(req.file.path).catch(() => {});
         res.status(404).render('errors/404');
         return;
       }
 
       try {
-        await saveFirmware(group, req.file, req.body.version);
-        req.flash('success', 'Firmware publicado para este grupo.');
+        const firmware = await saveFirmware(group, req.file, req.body.version, req.body.targetDeviceId);
+        req.flash('success', firmware.target_device_id ? 'Firmware publicado exclusivamente para o MAC selecionado.' : 'Firmware geral publicado para este grupo. As versoes exclusivas foram preservadas.');
       } catch (error) {
+        if (req.file) await fs.unlink(req.file.path).catch(() => {});
         req.flash('error', error.message);
       }
 
