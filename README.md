@@ -6,10 +6,16 @@ Servidor web para distribuir firmwares por grupos de dispositivos, identificados
 
 1. O device chama `GET /api/firmware/:board/manifest.json?familyId=<id>&mac=<mac>&CURRENT_OTA_VERSION=<versao>`.
 2. O servidor cadastra ou atualiza o MAC com a Family ID, a placa e, quando enviada, a versao OTA atual anunciadas.
-3. Pela dashboard, associe o device a um grupo e publique um `.bin` e uma versao para o grupo ou exclusivamente para um MAC desse grupo.
-4. Enquanto o device nao estiver em um grupo com firmware, o manifesto responde `404`.
-5. No proximo request, o device recebe `version` e `binaryUrl`.
-6. O MiniCore compara com a versao local e baixa o binario se a versao for diferente.
+3. A cada consulta ao manifesto, o servidor associa o MAC ao grupo existente com a mesma Family ID e placa. A placa é normalizada em minúsculas. A família distingue maiúsculas de minúsculas, inclusive no MySQL.
+4. Se o grupo ainda não existe, o MAC fica sem grupo e recebe HTTP 404 com `group_missing`. Crie o grupo na dashboard. A próxima consulta associa o MAC automaticamente. Se a combinação anunciada mudar, o vínculo anterior deixa de valer.
+5. Se o grupo existe, mas não há versão disponível para a unidade, o manifesto retorna HTTP 404 com `release_missing`. A publicação continua sendo uma operação administrativa. Uma versão exclusiva para outro MAC nunca é usada como alternativa.
+6. Com uma publicação elegível, o aparelho recebe `version` e `binaryUrl`. O MiniCore compara com a versão em execução. O servidor só confirma a versão anunciada na consulta seguinte.
+
+## Download com verificação
+
+Com `integrity=1`, o manifesto inclui o ID de publicação `release` como string, tamanho em bytes `size` e `sha256` hexadecimal. Esse perfil aceita imagens de até 1,5 MiB. A URL contém `release`. O servidor resolve novamente o firmware efetivo do MAC no download e responde HTTP 409 se o destino mudou. O cliente deve solicitar outro manifesto. O modo legado continua aceitando o download sem esse parâmetro.
+
+A associação ao grupo apenas seleciona o destino de distribuição. Os dados de família, placa e MAC são declarados pelo cliente. Use TLS, confira o chip, os limites da partição e a identidade do aplicativo no dispositivo antes de ativar o binário. O serviço não concede acesso ao backend do produto.
 
 ## Publicacao seletiva por MAC
 

@@ -1,4 +1,5 @@
 const Device = require('../models/Device');
+const DeviceGroup = require('../models/DeviceGroup');
 const DeviceRequest = require('../models/DeviceRequest');
 
 function clientIp(req) {
@@ -24,19 +25,19 @@ function currentOtaVersion(req) {
 
 async function registerManifestRequest(req, board) {
   const mac = normalizeMac(req.query.mac || req.headers['x-device-mac']);
-  if (!mac) {
+  if (!mac || mac.length > 255 || (req.query.mac !== undefined && typeof req.query.mac !== 'string')) {
     return { ok: false, status: 400, error: 'MAC address is required.' };
   }
 
   const familyId = normalizeFamilyId(req.query.familyId);
-  if (!familyId) {
+  if (!familyId || familyId.length > 255 || typeof req.query.familyId !== 'string') {
     return { ok: false, status: 400, error: 'Family ID is required.' };
   }
-  if (!board) {
+  if (!board || board.length > 255) {
     return { ok: false, status: 400, error: 'Board is required.' };
   }
 
-  let device = await Device.query().findOne({ mac });
+
   const ip = clientIp(req);
   const devicePayload = {
     mac,
@@ -52,19 +53,21 @@ async function registerManifestRequest(req, board) {
     devicePayload.current_ota_version_reported_at = new Date();
   }
 
-  if (device && (device.family_id !== familyId || device.board !== board)) {
-    devicePayload.device_group_id = null;
-  }
+  // Use the same unique pair as the admin UI. A group can be created after
+  // the first contact. Never infer a board from a family, version or MAC.
+  async function register(trx) {
+    const group = await DeviceGroup.query(trx).findOne({ family_id: familyId, board }).forShare();
+    // MySQL may match different strings under a case/accent-insensitive collation.
+    const compatible = group && group.family_id === familyId && group.board === board;
+    const previous = await Device.query(trx).findOne({ mac }).forUpdate();
+    const payload = { ...devicePayload, device_group_id: compatible ? group.id : null };
+    if (previous) return Device.query(trx).patchAndFetchById(previous.id, payload);
 
-  if (!device) {
-    device = await Device.query().insert({
-      ...devicePayload,
-      first_ip: ip,
-      first_seen_at: new Date()
+    const created = await Device.query(trx).insert({
+      ...payload, first_ip: ip, first_seen_at: new Date()
     });
-
-    await DeviceRequest.query().insert({
-      device_id: device.id,
+    await DeviceRequest.query(trx).insert({
+      device_id: created.id,
       mac,
       ip,
       method: req.method,
@@ -72,12 +75,16 @@ async function registerManifestRequest(req, board) {
       query_json: JSON.stringify(req.query || {}),
       headers_json: JSON.stringify(redactHeaders(req.headers || {}))
     });
-  } else {
-    await Device.query().patchAndFetchById(device.id, devicePayload);
-    device = await Device.query().findById(device.id);
+    return created;
   }
 
-  return { ok: true, device };
+  try {
+    return { ok: true, device: await Device.transaction(register) };
+  } catch (err) {
+    // Two requests may see the same new MAC concurrently on MySQL.
+    if (err.name !== 'UniqueViolationError' && err.code !== 'ER_LOCK_DEADLOCK') throw err;
+    return { ok: true, device: await Device.transaction(register) };
+  }
 }
 
 function redactHeaders(headers) {

@@ -225,3 +225,41 @@ test('migration rollback discards exclusives and upgrade preserves all legacy ge
     return row;
   }), generalBefore);
 });
+
+test('exact family and board enroll at first contact or on a later manifest, without creating groups', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ota-enroll-'));
+  process.env.FIRMWARE_STORAGE_PATH = root;
+  const { server, base } = await httpFixture();
+  t.after(async () => { await new Promise(resolve => server.close(resolve)); await fs.rm(root, { recursive: true, force: true }); });
+  const family = 'entry-hub-intelbras-gateway-ss3532mf';
+  const board = 'esp32-devkit';
+  const mac = '00:00:00:00:10:11';
+  const request = (id = mac, familyId = family, target = board) => fetch(
+    base + '/api/firmware/' + target + '/manifest.json?' + new URLSearchParams({
+      mac: id, familyId, CURRENT_OTA_VERSION: 'bootstrap-0.1.9', integrity: '1'
+    })
+  );
+  await DeviceGroup.query().insert({ family_id: family, board: 'esp32c3-super-mini' });
+  assert.equal((await (await request()).json()).code, 'group_missing');
+  assert.equal(await DeviceGroup.query().findOne({ family_id: family, board }), undefined);
+  const group = await DeviceGroup.query().insert({ family_id: family, board });
+  assert.equal((await (await request()).json()).code, 'release_missing');
+  const device = await Device.query().findOne({ mac });
+  assert.equal(device.device_group_id, group.id);
+  assert.equal((await (await request('00:00:00:00:10:22', family.toUpperCase())).json()).code, 'group_missing');
+  const general = await saveFirmware(group, await uploadFixture(root, 'general.bin', 11), '1.0');
+  const exclusive = await saveFirmware(group, await uploadFixture(root, 'exclusive.bin', 12), '1.1', device.id);
+  const manifest = await (await request()).json();
+  assert.equal(manifest.release, String(exclusive.id));
+  assert.equal(manifest.size, 2);
+  assert.equal(manifest.sha256, require('node:crypto').createHash('sha256').update(Buffer.from([0xe9,12])).digest('hex'));
+  assert.equal((await fetch(manifest.binaryUrl)).status, 200);
+  const second = await (await request('00:00:00:00:10:33')).json();
+  assert.equal(second.release, String(general.id));
+  await saveFirmware(group, await uploadFixture(root, 'new.bin', 13), '1.2');
+  assert.equal((await fetch(second.binaryUrl)).status, 409);
+  assert.equal((await fetch(manifest.binaryUrl)).status, 200);
+  assert.equal((await request(mac, family, 'esp32s3')).status, 404);
+  assert.equal((await Device.query().findById(device.id)).device_group_id, null);
+  assert.equal((await fetch(manifest.binaryUrl)).status, 404);
+});
