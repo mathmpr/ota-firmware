@@ -247,16 +247,28 @@ test('exact family and board enroll at first contact or on a later manifest, wit
   const device = await Device.query().findOne({ mac });
   assert.equal(device.device_group_id, group.id);
   assert.equal((await (await request('00:00:00:00:10:22', family.toUpperCase())).json()).code, 'group_missing');
-  const general = await saveFirmware(group, await uploadFixture(root, 'general.bin', 11), '1.0');
-  const exclusive = await saveFirmware(group, await uploadFixture(root, 'exclusive.bin', 12), '1.1', device.id);
+  await saveFirmware(group, await uploadFixture(root, 'old.bin', 10), '0.9.0');
+  assert.equal((await (await request()).json()).code, 'image_incompatible');
+  const legacy = await fetch(base + '/api/firmware/' + board + '/manifest.json?' + new URLSearchParams({mac, familyId:family}));
+  assert.equal((await legacy.json()).version, '0.9.0');
+  async function publish(version, deviceId = null) {
+    const originalname = version + '.bin';
+    const file = path.join(root, originalname);
+    const content = Buffer.concat([Buffer.from([0xe9]), Buffer.from('EH-GATEWAY-1|' + family + '|' + board + '|' + version + '|')]);
+    await fs.writeFile(file, content);
+    const release = await saveFirmware(group, { path:file, originalname, size:content.length }, version, deviceId);
+    return {release, content};
+  }
+  const {release:general} = await publish('1.0.0');
+  const {release:exclusive,content} = await publish('1.1.0',device.id);
   const manifest = await (await request()).json();
   assert.equal(manifest.release, String(exclusive.id));
-  assert.equal(manifest.size, 2);
-  assert.equal(manifest.sha256, require('node:crypto').createHash('sha256').update(Buffer.from([0xe9,12])).digest('hex'));
+  assert.equal(manifest.size, content.length);
+  assert.equal(manifest.sha256, require('node:crypto').createHash('sha256').update(content).digest('hex'));
   assert.equal((await fetch(manifest.binaryUrl)).status, 200);
   const second = await (await request('00:00:00:00:10:33')).json();
   assert.equal(second.release, String(general.id));
-  await saveFirmware(group, await uploadFixture(root, 'new.bin', 13), '1.2');
+  await publish('1.2.0');
   assert.equal((await fetch(second.binaryUrl)).status, 409);
   assert.equal((await fetch(manifest.binaryUrl)).status, 200);
   assert.equal((await request(mac, family, 'esp32s3')).status, 404);

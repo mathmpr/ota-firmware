@@ -15,6 +15,8 @@ Servidor web para distribuir firmwares por grupos de dispositivos, identificados
 
 Com `integrity=1`, o manifesto inclui o ID de publicação `release` como string, tamanho em bytes `size` e `sha256` hexadecimal. Esse perfil aceita imagens de até 1,5 MiB. A URL contém `release`. O servidor resolve novamente o firmware efetivo do MAC no download e responde HTTP 409 se o destino mudou. O cliente deve solicitar outro manifesto. O modo legado continua aceitando o download sem esse parâmetro.
 
+Nas famílias de gateway Intelbras e Hikvision do EntryHub, o perfil com integridade exige o marcador `EH-GATEWAY-1|<familyId>|<board>|<version>|` embutido no aplicativo. Um binário legado no mesmo grupo gera HTTP 409 com `image_incompatible` antes da escrita na flash. Clientes sem `integrity=1` continuam recebendo o manifesto original.
+
 A associação ao grupo apenas seleciona o destino de distribuição. Os dados de família, placa e MAC são declarados pelo cliente. Use TLS, confira o chip, os limites da partição e a identidade do aplicativo no dispositivo antes de ativar o binário. O serviço não concede acesso ao backend do produto.
 
 ## Publicacao seletiva por MAC

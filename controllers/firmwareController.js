@@ -64,6 +64,15 @@ module.exports = {
       }
       const bytes = await readFile(firmware.storage_path);
       if (bytes.length !== firmware.size) return res.status(503).json({ code: 'file_incomplete' });
+      // A legacy release can share the group but lack the Bootstrap handoff.
+      // Reject it here before a board repeatedly writes an unusable image to flash.
+      const family = registered.device.family_id;
+      if (/^entry-hub-(intelbras|hikvision)-gateway-/.test(family)) {
+        const marker = 'EH-GATEWAY-1|' + family + '|' + board + '|' + firmware.version + '|';
+        if (!bytes.includes(Buffer.from(marker))) {
+          return res.status(409).json({ code: 'image_incompatible' });
+        }
+      }
       metadata = {
         release: String(firmware.id),
         size: bytes.length,
