@@ -7,7 +7,7 @@ const Device = require('../models/Device');
 const DeviceGroup = require('../models/DeviceGroup');
 const upload = require('../middlewares/upload');
 const { clientIp } = require('../services/deviceService');
-const { deleteFirmware, deleteGroup, saveFirmware } = require('../services/firmwareService');
+const { deleteFirmware, deleteGroup, saveFirmware, publishEntryHubRelease } = require('../services/firmwareService');
 
 const blockHours = 6;
 
@@ -253,6 +253,26 @@ module.exports = {
       res.redirect(`/admin/groups/${group.id}`);
     }
   },
+
+  uploadEntryHubRelease: [
+    (req, res, next) => upload.array('release', 4)(req, res, error => {
+      if (!error) return next();
+      req.flash('error', 'Envie apenas o manifesto e os três binários do gateway.');
+      return res.redirect('/admin');
+    }),
+    async (req, res) => {
+      try {
+        if (req.body?.confirm !== 'general') throw new Error('Confirme a publicação para as três placas.');
+        const { product, version } = await publishEntryHubRelease(req.files || []);
+        req.flash('success', (product === 'intelbras' ? 'Intelbras' : 'Hikvision') + ' ' + version + ' publicado para as três placas.');
+      } catch (error) {
+        req.flash('error', error.code ? 'Falha ao salvar a versão. Confira os grupos e tente novamente.' : error.message);
+      } finally {
+        await Promise.all((req.files || []).map(file => fs.unlink(file.path).catch(() => {})));
+      }
+      res.redirect('/admin');
+    }
+  ],
 
   uploadGroupFirmware: [
     upload.single('firmware'),

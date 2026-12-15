@@ -11,6 +11,14 @@ Servidor web para distribuir firmwares por grupos de dispositivos, identificados
 5. Se o grupo existe, mas não há versão disponível para a unidade, o manifesto retorna HTTP 404 com `release_missing`. A publicação continua sendo uma operação administrativa. Uma versão exclusiva para outro MAC nunca é usada como alternativa.
 6. Com uma publicação elegível, o aparelho recebe `version` e `binaryUrl`. O MiniCore compara com a versão em execução. O servidor só confirma a versão anunciada na consulta seguinte.
 
+## Versão compartilhada do EntryHub
+
+No projeto EntryHub, execute `make firmware-release FIRMWARE=intelbras` ou `make firmware-release FIRMWARE=hikvision`. No painel autenticado, abra **Publicar uma versão do EntryHub para as três placas**. Selecione juntos o `release.json` e os três arquivos `.bin` produzidos em `firmware/build/releases/<produto>/<versão>/`. Confira o escopo antes de confirmar. O Bootstrap é entregue pelo instalador USB do EntryHub.
+
+O formulário usa `POST /admin/entryhub/releases`, multipart com quatro partes `release` e `confirm=general`. O serviço verifica versão, nomes, pares de destino, identificador do chip, marcador, tamanho e SHA-256. Os destinos são ESP32 clássico, C3 e S3. Grupos ausentes são criados durante a publicação administrativa. Nenhum dispositivo cria grupos pela consulta ao manifesto.
+
+Os três registros gerais são ativados em uma única transação. O serviço rejeita versões gerais repetidas em qualquer destino e remove os novos arquivos se falhar. As exclusividades têm prioridade e permanecem intactas. Os clientes legados sem versão exclusiva também recebem o novo firmware geral. Verifique os layouts instalados antes de confirmar. Use o envio por MAC para validação inicial. O histórico, a remoção e a recuperação de versões continuam separados por grupo.
+
 ## Download com verificação
 
 Com `integrity=1`, o manifesto inclui o ID de publicação `release` como string, tamanho em bytes `size` e `sha256` hexadecimal. Esse perfil aceita imagens de até 1,5 MiB. A URL contém `release`. O servidor resolve novamente o firmware efetivo do MAC no download e responde HTTP 409 se o destino mudou. O cliente deve solicitar outro manifesto. O modo legado continua aceitando o download sem esse parâmetro.

@@ -1,0 +1,7 @@
+<% const name = new Map([
+  ['esp32-devkit', 'ESP32 DevKit'],
+  ['esp32c3-super-mini', 'ESP32-C3 Super Mini'],
+  ['esp32s3', 'ESP32-S3']
+]).get(board); %>
+<span class="badge text-bg-secondary"><%= name || board || '—' %></span>
+<% if (name) { %><small class="d-block text-muted text-nowrap mt-1"><%= board %></small><% } %>

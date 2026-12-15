@@ -4,6 +4,7 @@ const { randomUUID } = require('crypto');
 const Firmware = require('../models/Firmware');
 const DeviceGroup = require('../models/DeviceGroup');
 const Device = require('../models/Device');
+const { readEntryHubRelease } = require('./entryHubRelease');
 
 function storageRoot() {
   return path.resolve(process.env.FIRMWARE_STORAGE_PATH || path.join(__dirname, '..', 'storage', 'firmwares'));
@@ -93,41 +94,71 @@ async function saveFirmware(group, file, version, targetDeviceId) {
     throw new Error(`Firmware is too large for ${group.board}. Max: ${maxSize} bytes. Received: ${file.size} bytes.`);
   }
 
-  const dir = path.join(storageRoot(), 'groups', String(group.id));
-  await fs.mkdir(dir, { recursive: true });
+  return publish([{ group, file }], cleanVersion, selectedDeviceId);
+}
 
-  const extension = path.extname(file.originalname || '') || '.bin';
-  const storedName = `firmware-${randomUUID()}${extension}`;
-  const targetPath = path.join(dir, storedName);
-
-  await moveUploadedFile(file.path, targetPath);
-
+// Use one transaction for all targets. The manifest reader orders groups by
+// chip so concurrent releases take row locks in the same order.
+async function publish(entries, version, selectedDeviceId) {
+  const moved = [];
   try {
-    return await Firmware.transaction(async (trx) => {
-      // Serialize publications/deletions in a group, including different scopes.
-      const lockedGroup = await DeviceGroup.query(trx).findById(group.id).forUpdate();
-      if (!lockedGroup) throw new Error('Grupo nao encontrado.');
-      if (selectedDeviceId !== null && !await Device.query(trx).findOne({ id: selectedDeviceId, device_group_id: group.id }).forUpdate()) {
-        throw new Error('Device de destino nao pertence a este grupo.');
-      }
-      await inScope(Firmware.query(trx).where({ device_group_id: group.id, active: true }), selectedDeviceId)
-        .patch({ active: false, updated_at: new Date() });
+    return await Firmware.transaction(async trx => {
+      let saved;
+      for (const entry of entries) {
+        let group;
+        if (entry.group) {
+          group = await DeviceGroup.query(trx).findById(entry.group.id).forUpdate();
+          if (!group || group.family_id !== entry.group.family_id || group.board !== entry.group.board) {
+            throw new Error('O grupo mudou. Confira o destino e tente novamente.');
+          }
+        } else {
+          const pair = { family_id: entry.family_id, board: entry.board };
+          group = await DeviceGroup.query(trx).findOne(pair).forUpdate();
+          if (!group) group = await DeviceGroup.query(trx).insert(pair);
+          if (group.family_id !== pair.family_id || group.board !== pair.board) {
+            throw new Error('Grupo incompatível para ' + pair.board + '.');
+          }
+          if (await Firmware.query(trx).findOne({ device_group_id: group.id, version }).whereNull('target_device_id')) {
+            throw new Error('Essa versão geral já existe para ' + pair.board + '.');
+          }
+        }
+        if (selectedDeviceId !== null && !await Device.query(trx).findOne({ id: selectedDeviceId, device_group_id: group.id }).forUpdate()) {
+          throw new Error('Device de destino nao pertence a este grupo.');
+        }
 
-      return Firmware.query(trx).insert({
-        device_group_id: group.id,
-        target_device_id: selectedDeviceId,
-        version: cleanVersion,
-        original_name: file.originalname || storedName,
-        stored_name: storedName,
-        storage_path: targetPath,
-        size: file.size,
-        active: true
-      });
+        const { file } = entry;
+        const dir = path.join(storageRoot(), 'groups', String(group.id));
+        const extension = path.extname(file.originalname || '') || '.bin';
+        const storedName = 'firmware-' + randomUUID() + extension;
+        const targetPath = path.join(dir, storedName);
+        await fs.mkdir(dir, { recursive: true });
+        moved.push(targetPath);
+        await moveUploadedFile(file.path, targetPath);
+        await inScope(Firmware.query(trx).where({ device_group_id: group.id, active: true }), selectedDeviceId)
+          .patch({ active: false, updated_at: new Date() });
+        saved = await Firmware.query(trx).insert({
+          device_group_id: group.id,
+          target_device_id: selectedDeviceId,
+          version,
+          original_name: file.originalname || storedName,
+          stored_name: storedName,
+          storage_path: targetPath,
+          size: file.size,
+          active: true
+        });
+      }
+      return saved;
     });
   } catch (error) {
-    await fs.unlink(targetPath).catch(() => {});
+    await Promise.all(moved.map(name => fs.unlink(name).catch(() => {})));
     throw error;
   }
+}
+
+async function publishEntryHubRelease(files) {
+  const { product, version, artifacts } = await readEntryHubRelease(files);
+  await publish(artifacts, version, null);
+  return { product, version };
 }
 
 async function deleteFirmware(group, firmwareId) {
@@ -179,5 +210,6 @@ module.exports = {
   deleteFirmware,
   deleteGroup,
   saveFirmware,
+  publishEntryHubRelease,
   storageRoot
 };

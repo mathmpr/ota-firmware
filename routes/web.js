@@ -11,6 +11,7 @@ router.post('/sign-in', signed, webController.signInPost);
 router.post('/sign-out', auth, webController.signOut);
 router.get('/sign-up', signed, webController.signUp);
 router.get('/admin', auth, webController.dashboard);
+router.post('/admin/entryhub/releases', auth, webController.uploadEntryHubRelease);
 router.post('/admin/groups', auth, webController.createGroup);
 router.get('/admin/devices/:id', auth, webController.device);
 router.post('/admin/devices/:id/group', auth, webController.createGroupFromDevice);

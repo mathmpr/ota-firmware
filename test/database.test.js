@@ -275,3 +275,79 @@ test('exact family and board enroll at first contact or on a later manifest, wit
   assert.equal((await Device.query().findById(device.id)).device_group_id, null);
   assert.equal((await fetch(manifest.binaryUrl)).status, 404);
 });
+
+test('one EntryHub version is published atomically across all chip targets', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ota-release-'));
+  process.env.FIRMWARE_STORAGE_PATH = root;
+  const { server, base } = await httpFixture();
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  const endpoint = base + '/admin/entryhub/releases';
+  const email = 'release@example.invalid';
+  const password = 'isolated-password';
+  await User.query().insert({ email, name: 'Release', password_hash: await require('bcrypt').hash(password, 4) });
+  const login = await fetch(base + '/sign-in', { method: 'POST', body: new URLSearchParams({ email, password }), redirect: 'manual' });
+  const cookie = login.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
+  const admin = () => fetch(base + '/admin', { headers: { cookie } }).then(r => r.text());
+  assert.match(await admin(), /name="release" multiple/);
+  assert.equal((await fetch(endpoint, { method: 'POST', redirect: 'manual' })).headers.get('location'), '/sign-in');
+  const targets = [['esp32', 0, 'esp32-devkit'], ['esp32c3', 5, 'esp32c3-super-mini'], ['esp32s3', 9, 'esp32s3']];
+  const digest = bytes => require('node:crypto').createHash('sha256').update(bytes).digest();
+  const family = chip => 'entry-hub-hikvision-gateway-' + chip;
+
+  async function submit(version, fault) {
+    const form = new FormData();
+    const images = [];
+    for (const [chip, id, board] of targets) {
+      const head = Buffer.alloc(480);
+      head[0] = 0xe9;
+      head[23] = 1;
+      head.writeUInt16LE(fault === 'chip' && id === 9 ? 5 : id, 12);
+      head.write('EH-GATEWAY-1|' + family(chip) + '|' + board + '|' + (fault === 'version' && id === 9 ? '9.9.9' : version) + '|', 64);
+      const bytes = Buffer.concat([head, digest(head)]);
+      const file = 'hikvision-' + version + '-' + chip + '.bin';
+      images.push({ chip, familyId: family(chip), board, file, size: bytes.length, sha256: digest(bytes).toString('hex') });
+      if (fault === 'corrupt' && id === 9) bytes[400]++;
+      if (fault !== 'missing' || id !== 9) form.append('release', new Blob([bytes]), file);
+    }
+    form.append('release', new Blob([JSON.stringify({ schema: 1, product: 'hikvision', version, images })]), 'release.json');
+    if (fault !== 'unconfirmed') form.set('confirm', 'general');
+    const result = await fetch(endpoint, { method: 'POST', body: form, headers: { cookie }, redirect: 'manual' });
+    assert.equal(result.headers.get('location'), '/admin');
+    return admin();
+  }
+
+  const c3 = await DeviceGroup.query().insert({ family_id: family('esp32c3'), board: 'esp32c3-super-mini' });
+  const device = await Device.query().insert({ mac: '02:00:00:00:10:01', family_id: c3.family_id, board: c3.board, device_group_id: c3.id });
+  const override = await saveFirmware(c3, await uploadFixture(root, 'exclusive.bin', 42), '0.1.34', device.id);
+  const old = await saveFirmware(c3, await uploadFixture(root, 'legacy.bin', 43), '0.1.24');
+  for (const fault of ['missing', 'corrupt', 'chip', 'version', 'unconfirmed']) {
+    assert.doesNotMatch(await submit('0.1.36', fault), /publicado para as três placas/);
+    assert.equal((await activeFirmwareForGroup(c3.id)).id, old.id);
+    assert.equal(await DeviceGroup.query().findOne({ family_id: family('esp32') }), undefined);
+  }
+  // A conflict on the second group must roll back the first new group and file.
+  assert.match(await submit('0.1.24'), /versão geral já existe/);
+  assert.equal(await DeviceGroup.query().findOne({ family_id: family('esp32') }), undefined);
+  const storedFiles = async () => (await fs.readdir(root, { recursive: true })).filter(name => name.endsWith('.bin')).length;
+  assert.equal(await storedFiles(), 2);
+  assert.match(await submit('0.1.36'), /Hikvision 0.1.36 publicado/);
+  const table = await admin();
+  assert.match(table, /<th>Placa<\/th>/);
+  for (const name of ['ESP32 DevKit', 'ESP32-C3 Super Mini', 'ESP32-S3']) assert.ok(table.includes(name));
+  for (const [, , board] of targets) assert.ok(table.includes(board));
+  assert.equal(await storedFiles(), 5);
+  assert.equal((await activeFirmwareForDevice(device)).id, override.id);
+  for (const [chip, id, board] of targets) {
+    const query = new URLSearchParams({ familyId: family(chip), mac: '02:00:00:00:20:0' + id, integrity: '1' });
+    const manifest = await (await fetch(base + '/api/firmware/' + board + '/manifest.json?' + query)).json();
+    assert.equal(manifest.version, '0.1.36');
+    const data = Buffer.from(await (await fetch(manifest.binaryUrl)).arrayBuffer());
+    assert.equal(data.readUInt16LE(12), id);
+    assert.equal(digest(data).toString('hex'), manifest.sha256);
+  }
+  assert.match(await submit('0.1.36'), /versão geral já existe/);
+  assert.equal(await storedFiles(), 5);
+});
